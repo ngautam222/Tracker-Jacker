@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
 import { useHabits, getDateString, getTodayDateString } from "@/hooks/useHabits";
@@ -195,6 +195,10 @@ export default function Dashboard() {
     category: "other" as CategoryValue,
   };
   const [showModal, setShowModal] = useState(false);
+  const [showWrapped, setShowWrapped] = useState(false);
+  const [wrappedSlide, setWrappedSlide] = useState(0);
+  const [wrappedMuted, setWrappedMuted] = useState(false);
+  const wrappedAudioRef = useRef<HTMLAudioElement | null>(null);
   const [newHabit, setNewHabit] = useState(defaultHabitForm);
   const [editingHabit, setEditingHabit] = useState<Habit | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -418,6 +422,47 @@ export default function Dashboard() {
     }
   };
 
+  useEffect(() => {
+    if (!showWrapped) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        stopWrappedAudio();
+        setShowWrapped(false);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [showWrapped]);
+
+  const startWrappedAudio = async (force = false) => {
+    if (wrappedMuted && !force) return;
+
+    if (!wrappedAudioRef.current) {
+      wrappedAudioRef.current = new Audio("/Talli%20Hua%20Ringtone%20(DjPunjab.is).mp3");
+      wrappedAudioRef.current.loop = true;
+      wrappedAudioRef.current.volume = 0.65;
+    }
+
+    try {
+      await wrappedAudioRef.current.play();
+    } catch (error) {
+      console.warn("Wrapped audio could not start:", error);
+    }
+  };
+
+  const stopWrappedAudio = () => {
+    if (wrappedAudioRef.current) {
+      wrappedAudioRef.current.pause();
+      wrappedAudioRef.current.currentTime = 0;
+      wrappedAudioRef.current = null;
+    }
+  };
+
+  const closeWrapped = () => {
+    stopWrappedAudio();
+    setShowWrapped(false);
+  };
+
   if (authLoading || (habitsLoading && isInitialLoad)) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-900 via-purple-900 to-slate-900">
@@ -450,6 +495,38 @@ export default function Dashboard() {
     else grouped.push({ category: HABIT_CATEGORIES.find(c => c.value === "other")!, habits: uncategorised });
   }
 
+  // Wrapped statistics
+  const wrappedYear = new Date().getFullYear();
+  const yearDates = habitsToUse.flatMap(habit =>
+    habit.completedDates.filter(date => date.startsWith(String(wrappedYear)))
+  );
+  const wrappedTopHabit = [...habitsToUse].sort((a, b) => {
+    const aCount = a.completedDates.filter(date => date.startsWith(String(wrappedYear))).length;
+    const bCount = b.completedDates.filter(date => date.startsWith(String(wrappedYear))).length;
+    return bCount - aCount;
+  })[0];
+  const wrappedTopCategory = HABIT_CATEGORIES.map(category => ({
+    ...category,
+    count: habitsToUse
+      .filter(habit => (habit.category || "other") === category.value)
+      .reduce((sum, habit) => sum + habit.completedDates.filter(date => date.startsWith(String(wrappedYear))).length, 0),
+  })).sort((a, b) => b.count - a.count)[0];
+  const monthCounts = Array.from({ length: 12 }, (_, month) =>
+    yearDates.filter(date => Number(date.slice(5, 7)) === month + 1).length
+  );
+  const topMonthIndex = monthCounts.indexOf(Math.max(...monthCounts));
+  const topMonth = monthCounts[topMonthIndex]
+    ? new Date(wrappedYear, topMonthIndex).toLocaleDateString("en-US", { month: "long" })
+    : "No month yet";
+  const weekdayNames = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+  const weekdayCounts = Array.from({ length: 7 }, () => 0);
+  yearDates.forEach(date => {
+    const [year, month, day] = date.split("-").map(Number);
+    weekdayCounts[new Date(year, month - 1, day).getDay()]++;
+  });
+  const topWeekdayIndex = weekdayCounts.indexOf(Math.max(...weekdayCounts));
+  const topWeekday = yearDates.length ? weekdayNames[topWeekdayIndex] : "A fresh week";
+
   return (
     <div className="min-h-screen bg-gradient-to-br from-orange-300 via-rose-400 to-pink-500">
       {/* Header */}
@@ -464,6 +541,17 @@ export default function Dashboard() {
             </h1>
           </div>
           <div className="flex items-center gap-4">
+            <button
+              onClick={() => {
+                setWrappedSlide(0);
+                setShowWrapped(true);
+                void startWrappedAudio();
+              }}
+              className="flex items-center gap-2 rounded-xl border border-white/20 bg-white/10 px-3 py-2 text-sm font-bold text-white backdrop-blur-xl transition-all hover:scale-[1.03] hover:bg-white/20"
+            >
+              <span aria-hidden="true">✨</span>
+              <span className="hidden sm:inline">My Wrapped</span>
+            </button>
             <div className="flex items-center gap-3">
               {user.photoURL && (
                 <img src={user.photoURL} alt={user.displayName || "User"} className="w-8 h-8 rounded-full" />
@@ -617,6 +705,131 @@ export default function Dashboard() {
         )}
       </main>
 
+      {/* Wrapped Popup */}
+      {showWrapped && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-3 sm:p-6" role="dialog" aria-modal="true" aria-label="My Wrapped">
+          <div className="absolute inset-0 bg-slate-950/75 backdrop-blur-md" onClick={closeWrapped} />
+          <div className="relative flex h-[min(720px,calc(100dvh-24px))] w-full max-w-4xl flex-col overflow-hidden rounded-[2rem] border border-white/20 bg-gradient-to-br from-violet-700 via-fuchsia-600 to-orange-400 text-white shadow-2xl">
+            <div className="absolute inset-0 opacity-20" style={{ backgroundImage: "radial-gradient(circle, white 1px, transparent 1px)", backgroundSize: "26px 26px" }} />
+
+            <div className="relative z-10 flex items-center justify-between px-5 py-4 sm:px-7">
+              <span className="rounded-full border border-white/20 bg-black/10 px-4 py-2 text-xs font-black tracking-wider backdrop-blur-xl">JACKED {wrappedYear}</span>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => {
+                    if (wrappedMuted) {
+                      setWrappedMuted(false);
+                      void startWrappedAudio(true);
+                    } else {
+                      setWrappedMuted(true);
+                      stopWrappedAudio();
+                    }
+                  }}
+                  className="flex h-10 w-10 items-center justify-center rounded-full border border-white/20 bg-black/10 text-lg backdrop-blur-xl transition hover:bg-white/20"
+                  aria-label={wrappedMuted ? "Turn sound on" : "Mute sound"}
+                >
+                  {wrappedMuted ? "🔇" : "🔊"}
+                </button>
+                <button
+                  onClick={closeWrapped}
+                  className="flex h-10 w-10 items-center justify-center rounded-full border border-white/20 bg-black/10 text-xl font-bold backdrop-blur-xl transition hover:bg-white/20"
+                  aria-label="Close My Wrapped"
+                >
+                  ×
+                </button>
+              </div>
+            </div>
+
+            <div className="relative z-10 flex flex-1 flex-col items-center justify-center px-6 pb-6 text-center sm:px-12">
+              {wrappedSlide === 0 && (
+                <div>
+                  <p className="mb-4 text-xs font-black tracking-[0.24em] text-white/70">YOUR YEAR IN HABITS</p>
+                  <p className="text-[clamp(5rem,16vw,9rem)] font-black leading-none tracking-tighter">{yearDates.length}</p>
+                  <p className="mt-4 text-xl font-bold text-white/75">check-ins logged</p>
+                </div>
+              )}
+
+              {wrappedSlide === 1 && (
+                <div>
+                  <p className="mb-4 text-xs font-black tracking-[0.24em] text-white/70">YOUR MOST-PLAYED HABIT</p>
+                  <h2 className="max-w-xl text-[clamp(2.4rem,7vw,5.5rem)] font-black leading-[0.95]">{wrappedTopHabit?.name || "Your first habit is waiting"}</h2>
+                  <p className="mt-7 text-xl font-bold text-white/75">
+                    {wrappedTopHabit
+                      ? `${wrappedTopHabit.completedDates.filter(date => date.startsWith(String(wrappedYear))).length} times this year`
+                      : "Start a habit to begin the story"}
+                  </p>
+                </div>
+              )}
+
+              {wrappedSlide === 2 && (
+                <div>
+                  <p className="mb-4 text-xs font-black tracking-[0.24em] text-white/70">YOUR SIGNATURE CATEGORY</p>
+                  <div className="text-8xl">{wrappedTopCategory?.count ? wrappedTopCategory.emoji : "🌱"}</div>
+                  <h2 className="mt-5 text-[clamp(2.2rem,6vw,4.5rem)] font-black leading-none">{wrappedTopCategory?.count ? wrappedTopCategory.label : "A year of possibilities"}</h2>
+                </div>
+              )}
+
+              {wrappedSlide === 3 && (
+                <div className="w-full max-w-xl">
+                  <p className="mb-6 text-xs font-black tracking-[0.24em] text-white/70">CONSISTENCY HAS A RHYTHM</p>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="rounded-3xl border border-white/20 bg-white/10 p-5 backdrop-blur-xl">
+                      <p className="text-xs font-black text-white/60">TOP MONTH</p>
+                      <p className="mt-2 text-2xl font-black">{topMonth}</p>
+                    </div>
+                    <div className="rounded-3xl border border-white/20 bg-white/10 p-5 backdrop-blur-xl">
+                      <p className="text-xs font-black text-white/60">TOP DAY</p>
+                      <p className="mt-2 text-2xl font-black">{topWeekday}</p>
+                    </div>
+                    <div className="col-span-2 rounded-3xl border border-white/20 bg-white/10 p-5 backdrop-blur-xl">
+                      <p className="text-xs font-black text-white/60">BEST STREAK</p>
+                      <p className="mt-1 text-5xl font-black">{longestStreak} <span className="text-lg">days</span></p>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {wrappedSlide === 4 && (
+                <div>
+                  <p className="mb-4 text-xs font-black tracking-[0.24em] text-white/70">THE FINAL COUNT</p>
+                  <p className="text-7xl font-black">{new Set(yearDates).size}</p>
+                  <p className="mt-3 text-xl font-bold text-white/75">days with at least one win</p>
+                  <div className="mx-auto mt-8 rounded-full border border-white/20 bg-white/10 px-6 py-3 text-lg font-black backdrop-blur-xl">
+                    Today: {completedToday}/{totalHabits} complete
+                  </div>
+                </div>
+              )}
+
+              <div className="mt-10 flex items-center gap-2">
+                {[0, 1, 2, 3, 4].map(slide => (
+                  <button
+                    key={slide}
+                    onClick={() => setWrappedSlide(slide)}
+                    aria-label={`Go to slide ${slide + 1}`}
+                    className={`h-2 rounded-full transition-all ${wrappedSlide === slide ? "w-10 bg-white" : "w-2 bg-white/40"}`}
+                  />
+                ))}
+              </div>
+
+              <div className="mt-5 flex gap-3">
+                <button
+                  onClick={() => setWrappedSlide(slide => Math.max(0, slide - 1))}
+                  disabled={wrappedSlide === 0}
+                  className="rounded-full border border-white/25 bg-black/10 px-5 py-3 font-black backdrop-blur-xl disabled:opacity-30"
+                >
+                  Previous
+                </button>
+                {wrappedSlide < 4 ? (
+                  <button onClick={() => setWrappedSlide(slide => Math.min(4, slide + 1))} className="rounded-full bg-white px-6 py-3 font-black text-slate-950 shadow-xl">Next</button>
+                ) : (
+                  <button onClick={() => setShowWrapped(false)} className="rounded-full bg-white px-6 py-3 font-black text-slate-950 shadow-xl">Done</button>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Add Habit Modal */}
       {showModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
@@ -732,4 +945,3 @@ export default function Dashboard() {
     </div>
   );
 }
- 
